@@ -1,0 +1,10 @@
+{
+  "topics": [
+    {
+      "name": "support-tickets",
+      "partitions": 1,
+      "replication_factor": 1,
+      "description": "Conversation pairs for ingestion into Elasticsearch"
+    }
+  ]
+}

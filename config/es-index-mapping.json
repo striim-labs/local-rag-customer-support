@@ -1,0 +1,23 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0
+  },
+  "mappings": {
+    "properties": {
+      "pair_id": { "type": "keyword" },
+      "customer_text": { "type": "text" },
+      "brand_text": { "type": "text" },
+      "brand_author": { "type": "keyword" },
+      "created_at": { "type": "keyword" },
+      "combined_text": { "type": "text" },
+      "embedding": {
+        "type": "dense_vector",
+        "dims": 384,
+        "index": true,
+        "similarity": "cosine"
+      },
+      "indexed_at": { "type": "date" }
+    }
+  }
+}
