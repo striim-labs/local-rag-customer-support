@@ -1,6 +1,8 @@
 """Generate a grounded answer with citations from relevant tickets."""
 
-from services.query.ollama_client import generate
+from collections.abc import Iterator
+
+from services.query.ollama_client import generate, generate_stream
 
 ANSWER_SYSTEM = (
     "You are a helpful customer support assistant. "
@@ -16,8 +18,10 @@ RELEVANT PAST TICKETS:
 {tickets}
 
 Instructions:
-- Synthesize a helpful answer based on the tickets above
-- Reference specific ticket IDs (e.g., "Based on ticket 123_456...")
+- Combine insights from multiple tickets into a unified answer
+- Cite tickets by their ID shown above (like "Based on ticket [actual ID from above]...")
+- Do NOT use example IDs. Use only the real ticket IDs provided
+- Identify common patterns across tickets if they exist
 - If the tickets don't contain enough information, say so honestly
 - Keep the answer concise and actionable"""
 
@@ -43,3 +47,15 @@ def generate_answer(query_text: str, relevant_docs: list[dict]) -> str:
     prompt = ANSWER_PROMPT_TEMPLATE.format(query=query_text, tickets=formatted)
 
     return generate(prompt, system=ANSWER_SYSTEM, temperature=0.3, max_tokens=512)
+
+
+def generate_answer_stream(query_text: str, relevant_docs: list[dict]) -> Iterator[str]:
+    """Generate a synthesized answer with citations, yielding tokens as they arrive."""
+    if not relevant_docs:
+        yield "I couldn't find any relevant past tickets for your question."
+        return
+
+    formatted = _format_tickets(relevant_docs)
+    prompt = ANSWER_PROMPT_TEMPLATE.format(query=query_text, tickets=formatted)
+
+    yield from generate_stream(prompt, system=ANSWER_SYSTEM, temperature=0.3, max_tokens=512)
