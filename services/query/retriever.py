@@ -1,0 +1,52 @@
+"""Retrieve semantically similar tickets from Elasticsearch via kNN search."""
+
+import os
+import sys
+
+from elasticsearch import Elasticsearch
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
+from services.ingestion.embedder import embed_texts
+
+ES_HOST = os.environ.get("ES_HOST", "http://localhost:9200")
+ES_INDEX = os.environ.get("ES_INDEX", "support-tickets")
+
+_es: Elasticsearch | None = None
+
+
+def get_es() -> Elasticsearch:
+    """Lazy singleton Elasticsearch client."""
+    global _es
+    if _es is None:
+        _es = Elasticsearch(ES_HOST)
+    return _es
+
+
+def retrieve(query_text: str, top_k: int = 5) -> list[dict]:
+    """Embed a query and return the top-k most similar tickets from ES."""
+    query_embedding = embed_texts([query_text])[0]
+
+    es = get_es()
+    result = es.search(
+        index=ES_INDEX,
+        body={
+            "knn": {
+                "field": "embedding",
+                "query_vector": query_embedding,
+                "k": top_k,
+                "num_candidates": top_k * 10,
+            },
+            "_source": [
+                "pair_id", "customer_text", "brand_text",
+                "brand_author", "created_at",
+            ],
+        },
+    )
+
+    hits = []
+    for hit in result["hits"]["hits"]:
+        doc = hit["_source"]
+        doc["score"] = hit["_score"]
+        hits.append(doc)
+
+    return hits
