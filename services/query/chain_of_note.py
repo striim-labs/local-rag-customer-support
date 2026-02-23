@@ -4,28 +4,109 @@ import re
 
 from services.query.ollama_client import generate
 
+# Static brand-to-industry mapping for domain-aware relevance filtering.
+# Derived from the 105 unique brand_author values in the dataset.
+BRAND_INDUSTRY: dict[str, str] = {
+    # Airlines & Air Travel
+    "AirAsiaSupport": "Airlines", "AlaskaAir": "Airlines", "AmericanAir": "Airlines",
+    "British_Airways": "Airlines", "Delta": "Airlines", "JetBlue": "Airlines",
+    "SouthwestAir": "Airlines", "SW_Help": "Airlines", "VirginAmerica": "Airlines",
+    "VirginAtlantic": "Airlines",
+    # Rail & Transit
+    "VirginTrains": "Rail", "GWRHelp": "Rail", "LondonMidland": "Rail",
+    "nationalrailenq": "Rail", "TfL": "Transit",
+    # Ride-share & Delivery
+    "AskLyft": "Rideshare", "Uber_Support": "Rideshare",
+    "DoorDash_Help": "Food Delivery", "Postmates_Help": "Food Delivery",
+    # Lodging & Vacation Rentals
+    "AirbnbHelp": "Vacation Rentals", "HiltonHelp": "Hotels",
+    "IHGService": "Hotels", "Kimpton": "Hotels",
+    # Telecom & Internet
+    "ATT": "Telecom", "TMobileHelp": "Telecom", "VerizonSupport": "Telecom",
+    "sprintcare": "Telecom", "O2": "Telecom", "comcastcares": "Internet/Cable",
+    "CoxHelp": "Internet/Cable", "Ask_Spectrum": "Internet/Cable",
+    "CenturyLinkHelp": "Internet/Cable", "BoostCare": "Telecom",
+    "USCellularCares": "Telecom", "VMUcare": "Telecom",
+    "airtel_care": "Telecom", "idea_cares": "Telecom",
+    "GloCare": "Telecom", "MTNC_Care": "Telecom",
+    "AskTigogh": "Telecom", "Safaricom_Care": "Telecom",
+    # Tech & Software
+    "AppleSupport": "Tech", "MicrosoftHelps": "Tech", "DellCares": "Tech",
+    "HPSupport": "Tech", "AWSSupport": "Cloud", "AzureSupport": "Cloud",
+    "GoDaddyHelp": "Web Hosting", "mediatemplehelp": "Web Hosting",
+    "DropboxSupport": "Cloud", "OfficeSupport": "Tech",
+    "AdobeCare": "Software", "NortonSupport": "Software",
+    "PearsonSupport": "Education", "asksalesforce": "Software",
+    "OPPOCareIN": "Tech", "AskSeagate": "Tech", "NeweggService": "Tech Retail",
+    "TwitterSupport": "Social Media", "YahooCare": "Tech",
+    # Gaming
+    "XboxSupport": "Gaming", "AskPlayStation": "Gaming",
+    "ATVIAssist": "Gaming",
+    # Streaming & Music
+    "SpotifyCares": "Music Streaming", "hulu_support": "Video Streaming",
+    "GooglePlayMusic": "Music Streaming", "PandoraSupport": "Music Streaming",
+    # Retail & E-commerce
+    "AmazonHelp": "E-commerce", "AskTarget": "Retail", "Walmart": "Retail",
+    "Tesco": "Retail", "sainsburys": "Retail", "marksandspencer": "Retail",
+    "Morrisons": "Retail", "AldiUK": "Retail", "ArgosHelpers": "Retail",
+    "AskeBay": "E-commerce", "MOO": "Retail", "sizehelpteam": "Retail",
+    "GreggsOfficial": "Retail", "NikeSupport": "Retail",
+    # Food & Restaurants
+    "ChipotleTweets": "Restaurants", "McDonalds": "Restaurants",
+    "TacoBellTeam": "Restaurants", "DunkinDonuts": "Restaurants",
+    "KFC_UKI_Help": "Restaurants", "ArbysCares": "Restaurants",
+    "CarlsJr": "Restaurants", "JackBox": "Restaurants",
+    "AskPapaJohns": "Restaurants", "askpanera": "Restaurants",
+    # Finance & Payments
+    "AskAmex": "Finance", "AskCiti": "Finance", "BofA_Help": "Finance",
+    "ChaseSupport": "Finance", "Ask_WellsFargo": "Finance",
+    "AskRBC": "Finance", "AskVirginMoney": "Finance",
+    "AskPayPal": "Payments", "AskRobinhood": "Finance", "askvisa": "Finance",
+    # Insurance
+    "ask_progressive": "Insurance",
+    # Personal Care
+    "AskDSC": "Personal Care",
+    # Device Protection
+    "AsurionCares": "Device Insurance",
+    # Other
+    "SCsupport": "Telecom",
+}
+
+
+def _get_industry(brand: str) -> str:
+    """Look up the industry for a brand, defaulting to 'Other'."""
+    return BRAND_INDUSTRY.get(brand, "Other")
+
+
 CON_SYSTEM = (
-    "You are a relevance judge. Rate each ticket HIGH, MEDIUM, or LOW. Be brief."
+    "You are a strict relevance judge. Follow the steps exactly. Be brief."
 )
 
-CON_PROMPT_TEMPLATE = """Rate each ticket's relevance to the question.
+CON_PROMPT_TEMPLATE = """Step 1: Identify the industry the question is about. Some questions target a specific industry (e.g. "flight refund" = Airlines). Others are general and not tied to any industry (e.g. "how do I reset my password"). Write "General" if no specific industry applies.
+
+Step 2: For each ticket, compare its industry tag to the question's industry. Rate HIGH, MEDIUM, or LOW.
+
+RULES:
+- If the question targets a specific industry, tickets from a DIFFERENT industry must be rated LOW regardless of keyword overlap.
+- If the question is General (no specific industry), rate based on topic relevance alone — do not penalize for industry.
 
 Question: {query}
 
 {tickets}
 
-Rate each ticket on one line. Include a short reason after the rating:
-1. HIGH - same issue with login errors
-2. LOW - about a different product
-...and so on for all tickets."""
+First write: "Question industry: [industry or General]"
+Then rate each ticket on one line:
+1. HIGH/MEDIUM/LOW - reason (compare ticket industry to question industry)
+2. ...and so on for all tickets."""
 
 
 def _format_tickets_for_con(tickets: list[dict]) -> str:
     """Format tickets as a numbered list for the CoN evaluation prompt."""
     parts = []
     for i, doc in enumerate(tickets, 1):
+        industry = _get_industry(doc["brand_author"])
         parts.append(
-            f"{i}. [{doc['brand_author']}] "
+            f"{i}. [{doc['brand_author']} | {industry}] "
             f"Customer: {doc['customer_text'][:120]} | "
             f"Support: {doc['brand_text'][:120]}"
         )

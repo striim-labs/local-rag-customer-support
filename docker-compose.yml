@@ -48,13 +48,51 @@ services:
       - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
 
-  # ingestion:
-  #   build: ./docker/ingestion
+  ingestion:
+    build:
+      context: .
+      dockerfile: docker/ingestion/Dockerfile
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TOPIC: support-tickets
+      ES_HOST: http://elasticsearch:9200
+      ES_INDEX: support-tickets
+      EMBEDDING_MODEL: all-MiniLM-L6-v2
+      CONSUMER_BATCH_SIZE: "50"
+      CONSUMER_BATCH_TIMEOUT: "5.0"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
 
-  # query:
-  #   build: ./docker/query
-  #   ports: ["8501:8501"]
+  query:
+    build:
+      context: .
+      dockerfile: docker/query/Dockerfile
+    ports:
+      - "8501:8501"
+    environment:
+      ES_HOST: http://elasticsearch:9200
+      ES_INDEX: support-tickets
+      EMBEDDING_MODEL: all-MiniLM-L6-v2
+      OLLAMA_HOST: http://ollama:11434
+      LLM_MODEL: "${LLM_MODEL:-llama3.2:1b}"
+      RAG_TOP_K: "8"
+      CON_ENABLED: "true"
+      HYBRID_ENABLED: "true"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
 
 volumes:
   es_data:
